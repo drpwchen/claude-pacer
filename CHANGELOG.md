@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.1.11 — 2026-12-07 — Context shows tokens; 5h hidden on plans without it
+
+- **`Ctx` shows tokens in context by default** (`Ctx 147k`). Claude Code's
+  `used_percentage` is measured against the auto-compact threshold
+  (`autoCompactWindow`), not the full window — 63k tokens in a 1M window with
+  `autoCompactWindow: 433000` reported as 14%, which read as "almost a sixth
+  full". The bar still fills toward auto-compaction. New config keys:
+  `context_display` (`"tokens"` default, `"pct"` = the old percentage; flag
+  `--context-display`), `context_yellow` / `context_red` (token thresholds for
+  the color; `null` = color by distance to compaction, as before).
+- **Plans without a 5h cap hide the `5h` segment** instead of showing a
+  permanent `5h –`. With no `rate_limits` at all (first render) the dash stays.
+- `limits-history.jsonl` keeps 7d samples on plans without a 5h cap (5h fields
+  omitted; readers already skip them).
+
 ## v0.1.10 — 2026-11-14 — Docs: README quality pass
 
 - README: added a link to the blog post near the top, an explicit Requirements & cost note, a support line after Install, a Limitations section and a related-tools line (codex-pacer).

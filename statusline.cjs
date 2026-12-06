@@ -26,6 +26,9 @@ const DEFAULTS = {
   display: 'bar',      // 'bar' | 'number'
   topic: true,         // show conversation topic (session title / summary / first prompt)
   context: true,       // show context-window fullness
+  context_display: 'tokens', // 'tokens' = tokens in context (63k) | 'pct' = Claude Code's used_percentage
+  context_yellow: null, // tokens: turn yellow at this many tokens (null = color by used_percentage)
+  context_red: null,    // tokens: turn red at this many tokens
   labels: 'en',        // 'en' | 'zh'
   model: true,         // show model + reasoning effort (rightmost)
   topic_chars: 20,
@@ -43,6 +46,7 @@ if (hasFlag('--topic')) cfg.topic = true;
 if (hasFlag('--no-topic')) cfg.topic = false;
 if (hasFlag('--context')) cfg.context = true;
 if (hasFlag('--no-context')) cfg.context = false;
+if (argValue('--context-display')) cfg.context_display = argValue('--context-display');
 if (argValue('--width')) cfg.width = parseInt(argValue('--width'), 10) || null;
 if (argValue('--tier')) cfg.tier = argValue('--tier');
 if (argValue('--wrap')) cfg.wrap = argValue('--wrap');
@@ -112,18 +116,44 @@ function windowPart(label, win, windowMs, now, level) {
   return `${BOLD}${label}${RESET} ${c}${pct}%${RESET}${DIM}·${rem}·${t}${RESET}`;
 }
 
+// 63k / 8.2k / 1.2M — tokens in the context window.
+function fmtTokens(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e4) return `${Math.round(n / 1e3)}k`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+  return String(n);
+}
+
+// Claude Code's used_percentage is measured against the auto-compact threshold
+// (autoCompactWindow), not context_window_size: 63k of a 1M window with
+// autoCompactWindow 433000 reports 14%, not 6%. So the percentage answers "how
+// close is compaction", and 'tokens' mode shows the absolute count instead; the
+// bar (if any) still fills toward compaction.
 function contextPart(cw, level) {
   let pct = cw && typeof cw.used_percentage === 'number' ? cw.used_percentage : null;
-  if (pct === null && cw && cw.current_usage && cw.context_window_size) {
+  let tokens = null;
+  if (cw && cw.current_usage && typeof cw.current_usage === 'object') {
     const u = cw.current_usage;
-    const used = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-    pct = 100 * used / cw.context_window_size;
+    tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
   }
+  if (pct === null && tokens !== null && cw.context_window_size) pct = 100 * tokens / cw.context_window_size;
   const label = level >= 2 ? 'C' : 'Ctx';
-  if (pct === null) return `${DIM}${label}–${RESET}`;
-  pct = Math.round(pct);
-  if (cfg.display === 'bar' && level === 0) return `${BOLD}${label}${RESET} ${bar(pct, null, cfg.bar_width)} ${pctColor(pct)}${pct}%${RESET}`;
-  return `${BOLD}${label}${RESET}${level === 0 ? ' ' : ''}${pctColor(pct)}${pct}%${RESET}`;
+  if (pct === null && tokens === null) return `${DIM}${label}–${RESET}`;
+  if (pct !== null) pct = Math.round(pct);
+  let text, color;
+  if (cfg.context_display !== 'pct' && tokens !== null) {
+    text = fmtTokens(tokens);
+    const y = cfg.context_yellow, r = cfg.context_red;
+    if (typeof y === 'number' || typeof r === 'number')
+      color = typeof r === 'number' && tokens >= r ? RED : typeof y === 'number' && tokens >= y ? YELLOW : GREEN;
+    else color = pct !== null ? pctColor(pct) : GREEN;
+  } else {
+    if (pct === null) return `${DIM}${label}–${RESET}`;
+    text = `${pct}%`;
+    color = pctColor(pct);
+  }
+  if (cfg.display === 'bar' && level === 0 && pct !== null) return `${BOLD}${label}${RESET} ${bar(pct, null, cfg.bar_width)} ${color}${text}${RESET}`;
+  return `${BOLD}${label}${RESET}${level === 0 ? ' ' : ''}${color}${text}${RESET}`;
 }
 
 const EFFORT_ABBR = { low: 'lo', medium: 'med', high: 'hi', xhigh: 'xhi', max: 'max' };
@@ -229,7 +259,11 @@ function persist(rl, model, now) {
     }
   } catch {}
   try { // burn-rate sample, throttled to ~1 per 2 min, auto-trimmed
-    if (!rl.five_hour || typeof rl.five_hour.used_percentage !== 'number') return;
+    // Plans without a 5h cap (five_hour null/absent) still get 7d samples: pct/resets_at are
+    // simply omitted. Readers key on sd_pct or skip pct == null.
+    const has5h = !!rl.five_hour && typeof rl.five_hour.used_percentage === 'number';
+    const has7d = !!rl.seven_day && typeof rl.seven_day.used_percentage === 'number';
+    if (!has5h && !has7d) return;
     let stale = true;
     try { stale = now - fs.statSync(HISTORY_FILE).mtimeMs > 120000; } catch {}
     if (!stale) return;
@@ -239,9 +273,9 @@ function persist(rl, model, now) {
         fs.writeFileSync(HISTORY_FILE, lines.slice(Math.floor(lines.length / 2)).join('\n'));
       }
     } catch {}
-    const sample = { ts: now, pct: rl.five_hour.used_percentage, resets_at: rl.five_hour.resets_at };
+    const sample = has5h ? { ts: now, pct: rl.five_hour.used_percentage, resets_at: rl.five_hour.resets_at } : { ts: now };
     if (model && model.id) sample.model = model.id; // this session's model only — burn may come from other sessions
-    if (rl.seven_day && typeof rl.seven_day.used_percentage === 'number') {
+    if (has7d) {
       sample.sd_pct = rl.seven_day.used_percentage;
       sample.sd_resets = rl.seven_day.resets_at;
     }
@@ -258,7 +292,10 @@ function buildLine(input, now, topic, level, topicMax, keys) {
   const rl = input.rate_limits || {};
   const parts = [];
   if (topic && keys.includes('topic')) parts.push(`${CYAN}${truncate(topic, topicMax || (level > 0 ? 10 : cfg.topic_chars))}${RESET}`);
-  if (keys.includes('5h')) parts.push(windowPart('5h', rl.five_hour, 5 * 3600 * 1000, now, level));
+  // A plan without a 5h cap sends seven_day but no five_hour (absent or null): hide the 5h
+  // segment instead of a permanent "5h –". No rate_limits at all (first render) keeps the dash.
+  const no5h = rl.five_hour == null && !!rl.seven_day && typeof rl.seven_day.used_percentage === 'number';
+  if (keys.includes('5h') && !no5h) parts.push(windowPart('5h', rl.five_hour, 5 * 3600 * 1000, now, level));
   if (keys.includes('7d')) parts.push(windowPart('7d', rl.seven_day, 7 * 24 * 3600 * 1000, now, level));
   if (cfg.context && keys.includes('ctx')) parts.push(contextPart(input.context_window, level));
   if (cfg.model && keys.includes('model')) { const m = modelPart(input, level); if (m) parts.push(m); } // rightmost
@@ -377,7 +414,8 @@ function demo() {
     session_name: 'Refactor auth middleware',
     model: { display_name: 'Fable 5' },
     effort: { level: 'high' },
-    context_window: { used_percentage: 34 },
+    context_window: { used_percentage: 34, context_window_size: 1000000,
+      current_usage: { input_tokens: 2, cache_read_input_tokens: 146000, cache_creation_input_tokens: 1200 } },
     rate_limits: {
       five_hour: { used_percentage: 42, resets_at: now + 2.9 * 3600 },
       seven_day: { used_percentage: 71, resets_at: now + 3.2 * 24 * 3600 },
@@ -385,6 +423,7 @@ function demo() {
   };
   const hot = JSON.parse(JSON.stringify(input));
   hot.context_window.used_percentage = 82;
+  hot.context_window.current_usage.cache_read_input_tokens = 352000;
   hot.rate_limits.five_hour.used_percentage = 91;
   hot.rate_limits.five_hour.resets_at = now + 0.7 * 3600;
   const wrapMode = cfg.wrap;

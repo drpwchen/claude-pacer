@@ -173,6 +173,32 @@ test('number display wraps too (7d moves down when line 1 is still too wide)', (
   ]);
 });
 
+test('context shows tokens by default; pct mode and token color thresholds', () => {
+  const cw = { used_percentage: 14, context_window_size: 1000000,
+    current_usage: { input_tokens: 2, cache_read_input_tokens: 61633, cache_creation_input_tokens: 1094, output_tokens: 774 } };
+  const stdin = JSON.stringify(input({ context_window: cw }));
+  assert.ok(run({ columns: 200, stdin }).plain.includes('Ctx ▓░░░░░ 63k'));
+  assert.ok(run({ columns: 200, stdin, args: ['--number'] }).plain.includes('Ctx 63k'));
+  assert.ok(run({ columns: 200, stdin, config: { context_display: 'pct' } }).plain.includes('Ctx ▓░░░░░ 14%'));
+  const red = run({ columns: 200, stdin, config: { context_yellow: 20000, context_red: 60000 } }).out;
+  assert.ok(red.includes('\x1b[31;1m63k'), strip(red));
+  const yellow = run({ columns: 200, stdin, config: { context_yellow: 20000, context_red: 400000 } }).out;
+  assert.ok(yellow.includes('\x1b[33m63k'), strip(yellow));
+});
+
+test('plan without a 5h cap hides the 5h segment; no rate_limits keeps the dash', () => {
+  const no5h = input();
+  delete no5h.rate_limits.five_hour;
+  const plain = run({ columns: 200, stdin: JSON.stringify(no5h) }).plain;
+  assert.ok(!plain.includes('5h'), plain);
+  assert.ok(plain.includes('7d ▓░░░┃░░ 16%'), plain);
+  no5h.rate_limits.five_hour = null;
+  assert.ok(!run({ columns: 200, stdin: JSON.stringify(no5h) }).plain.includes('5h'));
+  const none = input();
+  delete none.rate_limits;
+  assert.ok(run({ columns: 200, stdin: JSON.stringify(none) }).plain.includes('5h –'));
+});
+
 test('missing data never crashes and still fits', () => {
   for (const stdin of ['', 'not json', '{}', JSON.stringify({ model: { display_name: 'Opus 5.5' } })]) {
     for (const cols of [null, 40, 120]) {

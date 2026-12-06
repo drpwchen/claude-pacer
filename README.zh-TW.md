@@ -95,8 +95,8 @@ node statusline.cjs --demo
 
 | 欄位 | 意思 |
 |---|---|
-| `Ctx 34%` | context window 滿度（離 compact 還多遠） |
-| `5h 42%` | 5 小時視窗已用百分比 |
+| `Ctx 147k` | context 裡的 token 數。長條往 auto-compact 填；`context_display: "pct"` 改顯示 Claude Code 給的百分比（`Ctx 34%`）——注意這個百分比的分母是 auto-compact 門檻，不是整個 window |
+| `5h 42%` | 5 小時視窗已用百分比（方案沒有 5h 上限時不顯示） |
 | `剩2h13m` | 視窗重置倒數 |
 | `時58%` | 視窗「時間」已流逝百分比——用量% > 時間% 表示燒得比時鐘快 |
 | `7d ⋯` | 7 天視窗的同三項 |
@@ -136,6 +136,8 @@ Claude Code 設定裡有設 `statusLine.padding` 的話，把它加進 `reserve`
 | `display` | `"bar"` | `--bar`／`--number` | 長條或數字 |
 | `topic` | `true` | `--topic`／`--no-topic` | 顯示對話主題 |
 | `context` | `true` | `--context`／`--no-context` | 顯示 context 欄 |
+| `context_display` | `"tokens"` | `--context-display pct` | `tokens`：context 裡的 token 數（`147k`）；`pct`：Claude Code 的 `used_percentage`（分母是 auto-compact 門檻） |
+| `context_yellow`／`context_red` | `null` | — | `Ctx` 變黃／變紅的 token 數（例如 `200000`／`400000`）；`null`＝依離 auto-compact 多遠上色 |
 | `labels` | `"en"` | — | `"zh"` 顯示 剩／時 標籤 |
 | `model` | `true` | — | 顯示 model＋reasoning effort（最右） |
 | `topic_chars` | `20` | — | 主題截斷長度 |

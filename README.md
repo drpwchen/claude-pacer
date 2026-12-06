@@ -106,8 +106,8 @@ bar modes.
 
 | Segment | Meaning |
 |---|---|
-| `Ctx 34%` | Context window fullness (how close you are to compaction) |
-| `5h 42%` | 5-hour usage window, percent used |
+| `Ctx 147k` | Tokens in the context window. The bar fills toward auto-compaction; `context_display: "pct"` shows Claude Code's percentage instead (`Ctx 34%`) — note that percentage is measured against the auto-compact threshold, not the full window |
+| `5h 42%` | 5-hour usage window, percent used (hidden on plans without a 5h cap) |
 | `2h13m left` | Time until this window resets |
 | `t58%` | Percent of the window's *time* already elapsed — if usage% > time%, you're burning faster than the clock |
 | `7d …` | Same three readings for the 7-day window |
@@ -156,6 +156,8 @@ Settings live in `~/.claude/claude-pacer/config.json` (created by you; see
 | `display` | `"bar"` | `--bar` / `--number` | Bar gauges vs percent numbers |
 | `topic` | `true` | `--topic` / `--no-topic` | Show conversation topic |
 | `context` | `true` | `--context` / `--no-context` | Show context-window segment |
+| `context_display` | `"tokens"` | `--context-display pct` | `tokens`: tokens in context (`147k`); `pct`: Claude Code's `used_percentage` (relative to the auto-compact threshold) |
+| `context_yellow` / `context_red` | `null` | — | Token counts where `Ctx` turns yellow / red (e.g. `200000` / `400000`); `null` = color by distance to auto-compaction |
 | `labels` | `"en"` | — | `"zh"` renders 剩/時 labels |
 | `model` | `true` | — | Show model + reasoning effort (rightmost) |
 | `topic_chars` | `20` | — | Topic truncation length |
