@@ -27,8 +27,8 @@ const DEFAULTS = {
   topic: true,         // show conversation topic (session title / summary / first prompt)
   context: true,       // show context-window fullness
   context_display: 'tokens', // 'tokens' = tokens in context (63k) | 'pct' = Claude Code's used_percentage
-  context_yellow: null, // tokens: turn yellow at this many tokens (null = color by used_percentage)
-  context_red: null,    // tokens: turn red at this many tokens
+  context_yellow: 200000, // tokens: turn yellow at this many tokens (null = color by used_percentage)
+  context_red: 400000,    // tokens: turn red at this many tokens
   labels: 'en',        // 'en' | 'zh'
   model: true,         // show model + reasoning effort (rightmost)
   topic_chars: 20,
@@ -127,8 +127,8 @@ function fmtTokens(n) {
 // Claude Code's used_percentage is measured against the auto-compact threshold
 // (autoCompactWindow), not context_window_size: 63k of a 1M window with
 // autoCompactWindow 433000 reports 14%, not 6%. So the percentage answers "how
-// close is compaction", and 'tokens' mode shows the absolute count instead; the
-// bar (if any) still fills toward compaction.
+// close is compaction", and 'tokens' mode shows the absolute count instead (no
+// bar: a bar would have to fill toward one of those two denominators).
 function contextPart(cw, level) {
   let pct = cw && typeof cw.used_percentage === 'number' ? cw.used_percentage : null;
   let tokens = null;
@@ -140,20 +140,18 @@ function contextPart(cw, level) {
   const label = level >= 2 ? 'C' : 'Ctx';
   if (pct === null && tokens === null) return `${DIM}${label}–${RESET}`;
   if (pct !== null) pct = Math.round(pct);
-  let text, color;
+  const sep = level === 0 ? ' ' : '';
   if (cfg.context_display !== 'pct' && tokens !== null) {
-    text = fmtTokens(tokens);
     const y = cfg.context_yellow, r = cfg.context_red;
+    let color;
     if (typeof y === 'number' || typeof r === 'number')
       color = typeof r === 'number' && tokens >= r ? RED : typeof y === 'number' && tokens >= y ? YELLOW : GREEN;
     else color = pct !== null ? pctColor(pct) : GREEN;
-  } else {
-    if (pct === null) return `${DIM}${label}–${RESET}`;
-    text = `${pct}%`;
-    color = pctColor(pct);
+    return `${BOLD}${label}${RESET}${sep}${color}${fmtTokens(tokens)}${RESET}`;
   }
-  if (cfg.display === 'bar' && level === 0 && pct !== null) return `${BOLD}${label}${RESET} ${bar(pct, null, cfg.bar_width)} ${color}${text}${RESET}`;
-  return `${BOLD}${label}${RESET}${level === 0 ? ' ' : ''}${color}${text}${RESET}`;
+  if (pct === null) return `${DIM}${label}–${RESET}`;
+  if (cfg.display === 'bar' && level === 0) return `${BOLD}${label}${RESET} ${bar(pct, null, cfg.bar_width)} ${pctColor(pct)}${pct}%${RESET}`;
+  return `${BOLD}${label}${RESET}${sep}${pctColor(pct)}${pct}%${RESET}`;
 }
 
 const EFFORT_ABBR = { low: 'lo', medium: 'med', high: 'hi', xhigh: 'xhi', max: 'max' };

@@ -22,6 +22,18 @@ wrong:
      300%) — only pct >= soft does.
   4. Clock: reset times print HH:MM when they fall on the same day as now,
      MM-DD HH:MM otherwise, so a reset tomorrow is never read as today.
+  5. Plans without a 5h cap (limits.json "five_hour": null or no five_hour key,
+     usable seven_day block): judged by the 7d window instead of NO-DATA, the
+     ideal line drawn linearly
+     from the week's start to the 7d reset (redrawn after a free reset, i.e. an
+     sd_pct drop of >= 10 in limits-history.jsonl between samples <= 36 h apart
+     that lands <= 30%; a fall after a longer silence, or one that lands higher,
+     cannot be told from a rescaled percentage and is not trusted);
+     already reset / ON / RICH =
+     GO, TIGHT (>= 10 ahead of the line, or on course to hit 100% >= 12 h before
+     the reset) = PACE, >= 95% = STOP. The line starts "<VERDICT> — 此方案無 5h
+     上限，依 7d：". A five_hour block that is present but malformed ({} or no
+     numbers) is still NO-DATA. With five_hour present nothing changes.
 
 Single copy: budget-guard.cjs tells agents to run the usage_verdict.py next to
 it. To keep one shared copy elsewhere (e.g. ~/.claude/scripts/), put
@@ -42,7 +54,7 @@ summed across all clean intervals to beat integer-percentage quantization.
 The ratio is plan-dependent and can change when Anthropic adjusts limits —
 re-estimate periodically, never treat as a permanent constant.
 """
-import json, os, sys, time, datetime
+import json, math, os, sys, time, datetime
 
 if "--dir" in sys.argv:
     DIR = sys.argv[sys.argv.index("--dir") + 1]
@@ -115,6 +127,113 @@ def estimate_ratio():
     return 0
 
 
+# ---- plans without a 5h cap: judge by 7d ----
+# If another tool re-implements this 7d judgement (e.g. a dispatcher that falls back to its own
+# copy when this script is unavailable), keep its constants and rules in step with these.
+SD_RICH, SD_TIGHT = -15, 10   # 7d used minus ideal line: <= -15 RICH (behind), >= +10 TIGHT (ahead)
+SD_TIGHT_HOURS = 12           # on course to hit 100% this many hours (or more) before the reset = TIGHT
+SD_DROP = 10                  # sd_pct falling this much inside one window = free reset; redraw the line from there ...
+SD_RESET_MAX_GAP_H = 36       # ... but only if the two samples are this close (statusline samples are hours apart, not days: a longer silence is unverifiable)
+SD_RESET_LAND = 30            # ... and the fall lands this low: the real resets restarted from ~0 (e.g. 99 -> 0); a 98 -> 77 fall is not trusted
+SD_PROJ_MIN_H = 6             # no projection until this many hours after the line's start
+SD_RECENT_H = 24              # projected rate = max(whole-span average, last this-many hours)
+SD_BINDING = 95               # 7d >= this % and not reset yet = STOP
+NO5H_NOTE = "此方案無 5h 上限，依 7d"
+
+
+def _finite(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def no_five_hour_plan(d, now):
+    """five_hour key absent or null, seven_day usage a finite number >= 0, reset in (now - 7d, now + 8d].
+    A five_hour block that exists but is malformed is NOT this — that stays NO-DATA."""
+    if not isinstance(d, dict) or d.get("five_hour") is not None:
+        return False
+    sd = d.get("seven_day")
+    if not (isinstance(sd, dict) and _finite(sd.get("used_percentage")) and sd["used_percentage"] >= 0
+            and _finite(sd.get("resets_at"))):
+        return False
+    return now - 7 * 86400 < sd["resets_at"] <= now + 8 * 86400
+
+
+def seven_day_history():
+    """limits-history samples with numeric ts + sd_pct (5h pct may be absent), oldest first."""
+    out = []
+    try:
+        with open(HISTORY, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    s = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(s, dict) and isinstance(s.get("ts"), (int, float)) \
+                        and isinstance(s.get("sd_pct"), (int, float)):
+                    out.append(s)
+    except (OSError, ValueError):
+        pass
+    return sorted(out, key=lambda s: s["ts"])
+
+
+def seven_day_tier(sd, now):
+    """{pct, line, tier, why, start, resets}: ideal line from resets - 7d (or the last free reset) to resets."""
+    pct, resets = sd["used_percentage"], sd["resets_at"]
+    if now >= resets:
+        return {"pct": float(pct), "line": 0.0, "tier": "ON", "start": resets, "resets": resets,
+                "why": "7d 視窗 %s 已重置（檔裡的 %d%% 是舊值，下一次 statusline 才更新）" % (clock(resets), pct)}
+    start = resets - 7 * 86400
+    pts = [s for s in seven_day_history() if start <= s["ts"] / 1000 <= now]
+    for i in range(1, len(pts)):
+        if pts[i]["sd_pct"] <= pts[i - 1]["sd_pct"] - SD_DROP \
+                and (pts[i]["ts"] - pts[i - 1]["ts"]) / 1000 <= SD_RESET_MAX_GAP_H * 3600 \
+                and pts[i]["sd_pct"] <= SD_RESET_LAND:
+            start = pts[i]["ts"] / 1000
+    span = max(resets - start, 1.0)
+    line = max(0.0, min(100.0, (now - start) / span * 100))
+    diff = pct - line
+    tier, why = "ON", ""
+    elapsed_h = (now - start) / 3600
+    if diff <= SD_RICH:
+        tier, why = "RICH", "落後理想線 %d 點" % -diff
+    if diff >= SD_TIGHT:
+        tier, why = "TIGHT", "超前理想線 %d 點" % diff
+    if elapsed_h >= SD_PROJ_MIN_H and tier != "TIGHT":
+        rate = pct / (now - start)   # %/s, whole-span average
+        t0 = max(start, now - SD_RECENT_H * 3600)
+        recent = [s for s in pts if s["ts"] / 1000 >= t0]
+        if recent and (now - recent[0]["ts"] / 1000) >= SD_PROJ_MIN_H * 3600:
+            rate = max(rate, (pct - recent[0]["sd_pct"]) / (now - recent[0]["ts"] / 1000))
+        if rate > 0:
+            full = now + (100 - pct) / rate
+            if full <= resets - SD_TIGHT_HOURS * 3600:
+                tier, why = "TIGHT", "照目前速度 %s 就用滿（重置前 %d 小時）" % (clock(full), (resets - full) / 3600)
+    return {"pct": float(pct), "line": line, "tier": tier, "why": why, "start": start, "resets": resets}
+
+
+def seven_day_main(d, now, as_json):
+    """Verdict for a plan without a 5h cap: reset / ON / RICH = GO, TIGHT = PACE, >= SD_BINDING = STOP."""
+    t = seven_day_tier(d["seven_day"], now)
+    if now >= t["resets"]:
+        verdict, code, why = "GO", 0, t["why"]
+    elif t["pct"] >= SD_BINDING:
+        verdict, code = "STOP", 2
+        why = "7d 已用 %d%%（≥ %d%%），%s 才重置，用滿就整週不能用：先停新派工" % (t["pct"], SD_BINDING, clock(t["resets"]))
+    elif t["tier"] == "TIGHT":
+        verdict, code = "PACE", 1
+        why = "7d %d%%／線 %d%%／TIGHT（%s）" % (round(t["pct"]), round(t["line"]), t["why"])
+    else:
+        verdict, code = "GO", 0
+        why = "7d %d%%／線 %d%%／%s，7d 不是限制" % (round(t["pct"]), round(t["line"]), t["tier"])
+    if as_json:
+        print(json.dumps({"now": clock(now), "plan": "no_five_hour", "note": NO5H_NOTE,
+                          "seven_day": {"pct": t["pct"], "line": round(t["line"], 1), "tier": t["tier"],
+                                        "why": t["why"], "resets_at": clock(t["resets"])},
+                          "reason": why, "verdict": verdict}, ensure_ascii=False))
+    else:
+        print("%s — %s：%s" % (verdict, NO5H_NOTE, why))
+    return code
+
+
 def main():
     if "--ratio" in sys.argv:
         return estimate_ratio()
@@ -126,6 +245,9 @@ def main():
         print("NO-DATA: limits.json unreadable — no statusline has rendered yet. "
               "Treat as unknown; do NOT invent numbers.")
         return 3
+
+    if no_five_hour_plan(d, now):
+        return seven_day_main(d, now, as_json)
 
     out = {"now": clock(now)}
     fh = d.get("five_hour") or {}

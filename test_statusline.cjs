@@ -177,7 +177,13 @@ test('context shows tokens by default; pct mode and token color thresholds', () 
   const cw = { used_percentage: 14, context_window_size: 1000000,
     current_usage: { input_tokens: 2, cache_read_input_tokens: 61633, cache_creation_input_tokens: 1094, output_tokens: 774 } };
   const stdin = JSON.stringify(input({ context_window: cw }));
-  assert.ok(run({ columns: 200, stdin }).plain.includes('Ctx ▓░░░░░ 63k'));
+  const def = run({ columns: 200, stdin });
+  assert.ok(def.plain.includes('│ Ctx 63k │'), def.plain);       // number only, no bar
+  assert.ok(def.out.includes('[32m63k'), def.plain);           // < 200k default = green
+  const big = JSON.parse(stdin); big.context_window.current_usage.cache_read_input_tokens = 250000;
+  assert.ok(run({ columns: 200, stdin: JSON.stringify(big) }).out.includes('[33m251k')); // 200k-400k yellow
+  big.context_window.current_usage.cache_read_input_tokens = 420000;
+  assert.ok(run({ columns: 200, stdin: JSON.stringify(big) }).out.includes('[31;1m421k')); // >= 400k red
   assert.ok(run({ columns: 200, stdin, args: ['--number'] }).plain.includes('Ctx 63k'));
   assert.ok(run({ columns: 200, stdin, config: { context_display: 'pct' } }).plain.includes('Ctx ▓░░░░░ 14%'));
   const red = run({ columns: 200, stdin, config: { context_yellow: 20000, context_red: 60000 } }).out;

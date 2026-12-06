@@ -74,6 +74,23 @@ def run(now, pct, pts, resets=RESETS, sd_resets=None, script=SCRIPT):
     return out
 
 
+def run_no5h(now, sd_pct, sd_resets, hist=(), five_hour="absent"):
+    """Plan without a 5h cap: limits.json has seven_day only (five_hour absent / null / given)."""
+    d = tempfile.mkdtemp(dir=TMP)
+    lim = {"seven_day": {"used_percentage": sd_pct, "resets_at": sd_resets}}
+    if five_hour != "absent":
+        lim["five_hour"] = five_hour
+    with open(os.path.join(d, "limits.json"), "w") as f:
+        json.dump(lim, f)
+    with open(os.path.join(d, "limits-history.jsonl"), "w") as f:
+        for t, p in hist:
+            f.write(json.dumps({"ts": int(t * 1000), "sd_pct": p, "sd_resets": sd_resets}) + "\n")
+    env = dict(os.environ, USAGE_VERDICT_NOW=str(now))
+    r = subprocess.run([sys.executable, SCRIPT, "--dir", d], capture_output=True, text=True,
+                       encoding="utf-8", env=env)
+    return r.returncode, r.stdout
+
+
 def linear(start, end, p0, p1, step=120):
     n = int((end - start) // step)
     return [(start + i * step, round(p0 + (p1 - p0) * i / n)) for i in range(n + 1)]
@@ -222,6 +239,49 @@ class T(unittest.TestCase):
         m = guard_msg(RESETS - 3600, 86, RESETS, RESETS + 6 * 3600)  # 13:00 -> 14:00 / 20:00 same day
         self.assertIn("at 14:00)", m)
         self.assertIn("7d 96% (resets 20:00)", m)
+
+
+    # ---- plans without a 5h cap: judged by 7d ----
+    def test_20_no5h_on_line_go(self):
+        # 3.5 of 7 days gone, 45% used -> about on the line -> GO, labelled as a 7d judgement
+        now = RESETS - int(3.5 * 86400)
+        code, out = run_no5h(now, 45, RESETS)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.startswith("GO — 此方案無 5h 上限，依 7d"), out)
+
+    def test_21_no5h_null_is_same_as_absent(self):
+        now = RESETS - int(3.5 * 86400)
+        self.assertEqual(run_no5h(now, 45, RESETS, five_hour=None)[0], 0)
+
+    def test_22_no5h_ahead_of_line_pace(self):
+        # half the week gone, 70% used -> 20 ahead of the line -> PACE
+        now = RESETS - int(3.5 * 86400)
+        code, out = run_no5h(now, 70, RESETS)
+        self.assertEqual(code, 1, out)
+        self.assertIn("TIGHT", out)
+
+    def test_23_no5h_binding_stop(self):
+        now = RESETS - 2 * 86400
+        code, out = run_no5h(now, 96, RESETS)
+        self.assertEqual(code, 2, out)
+        self.assertTrue(out.startswith("STOP"), out)
+
+    def test_24_malformed_five_hour_stays_nodata(self):
+        now = RESETS - 2 * 86400
+        code, out = run_no5h(now, 40, RESETS, five_hour={})
+        self.assertEqual(code, 3, out)
+        self.assertTrue(out.startswith("NO-DATA"), out)
+
+    def test_25_no5h_free_reset_redraws_line(self):
+        # 99 -> 2 between close samples = free reset: the line restarts there, so 60% 30 h later is ahead
+        now = RESETS - 3 * 86400
+        drop = now - 30 * 3600  # outside the 24 h recent-rate window, so only the line decides
+        hist = [(drop - 3600, 99), (drop, 2)]
+        code, out = run_no5h(now, 60, RESETS, hist)
+        self.assertEqual(code, 1, out)
+        # the same fall after a 3-day silence is not trusted: line from the week start, 60% at 4/7 is fine
+        hist = [(drop - 3 * 86400, 99), (drop, 2)]
+        self.assertEqual(run_no5h(now, 60, RESETS, hist)[0], 0)
 
 
 if __name__ == "__main__":

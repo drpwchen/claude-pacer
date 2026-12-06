@@ -95,7 +95,7 @@ node statusline.cjs --demo
 
 | 欄位 | 意思 |
 |---|---|
-| `Ctx 147k` | context 裡的 token 數。長條往 auto-compact 填；`context_display: "pct"` 改顯示 Claude Code 給的百分比（`Ctx 34%`）——注意這個百分比的分母是 auto-compact 門檻，不是整個 window |
+| `Ctx 147k` | context 裡的 token 數（< 200k 綠、< 400k 黃、以上紅）。`context_display: "pct"` 改顯示 Claude Code 給的百分比（`Ctx 34%`，附長條）——注意這個百分比的分母是 auto-compact 門檻，不是整個 window |
 | `5h 42%` | 5 小時視窗已用百分比（方案沒有 5h 上限時不顯示） |
 | `剩2h13m` | 視窗重置倒數 |
 | `時58%` | 視窗「時間」已流逝百分比——用量% > 時間% 表示燒得比時鐘快 |
@@ -137,7 +137,7 @@ Claude Code 設定裡有設 `statusLine.padding` 的話，把它加進 `reserve`
 | `topic` | `true` | `--topic`／`--no-topic` | 顯示對話主題 |
 | `context` | `true` | `--context`／`--no-context` | 顯示 context 欄 |
 | `context_display` | `"tokens"` | `--context-display pct` | `tokens`：context 裡的 token 數（`147k`）；`pct`：Claude Code 的 `used_percentage`（分母是 auto-compact 門檻） |
-| `context_yellow`／`context_red` | `null` | — | `Ctx` 變黃／變紅的 token 數（例如 `200000`／`400000`）；`null`＝依離 auto-compact 多遠上色 |
+| `context_yellow`／`context_red` | `200000`／`400000` | — | `Ctx` 變黃／變紅的 token 數；`null`＝依離 auto-compact 多遠上色 |
 | `labels` | `"en"` | — | `"zh"` 顯示 剩／時 標籤 |
 | `model` | `true` | — | 顯示 model＋reasoning effort（最右） |
 | `topic_chars` | `20` | — | 主題截斷長度 |
@@ -202,6 +202,11 @@ GO — 5h at 42%, 133 min left, behind pace (0.75 = 42% used / 56% elapsed), pro
 ```
 
 Exit code：0=GO、1=PACE、2=STOP、3=無資料。`--json` 給程式吃。
+
+沒有 5h 上限的方案（Claude Code 只送 `seven_day`）改依 7d 視窗判斷：從週初到
+7d 重置畫一條理想線（週中被免費重置就從那裡重畫），在線上或落後＝GO，超前 10 點
+以上或照速度會在重置前 12 小時以上用滿＝PACE，95% 以上＝STOP。輸出開頭是
+`GO — 此方案無 5h 上限，依 7d：…`。
 輸出順序固定：判定 → 核心理由 → `[7d: …]` → 選用的補充說明。呼叫端就算
 把整行截短（例如只留 200 字），7d 那段也還在。
 

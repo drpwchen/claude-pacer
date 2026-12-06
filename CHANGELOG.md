@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.1.12 — 2026-12-07 — Ctx as a plain token count; usage_verdict for plans without a 5h cap
+
+- **`Ctx` is just the token count** (`Ctx 147k`), no bar — v0.1.11's bar
+  still filled toward auto-compaction. Colored by tokens out of the box:
+  yellow from 200k, red from 400k (`context_yellow` / `context_red` now
+  default to `200000` / `400000`; `null` restores coloring by distance to
+  compaction). `context_display: "pct"` keeps the old percentage + bar.
+- **`usage_verdict.py` judges plans without a 5h cap by the 7d window**
+  instead of answering NO-DATA: ideal line from the week's start to the 7d
+  reset (redrawn after a free mid-week reset — a drop of 10+ points between
+  samples at most 36 h apart that lands at 30% or below), GO on/behind the
+  line, PACE when 10+ points ahead or on course to run out 12 h+ before the
+  reset, STOP at 95%. A `five_hour` block that is present but malformed is
+  still NO-DATA; with a 5h cap nothing changes.
+
 ## v0.1.11 — 2026-12-07 — Context shows tokens; 5h hidden on plans without it
 
 - **`Ctx` shows tokens in context by default** (`Ctx 147k`). Claude Code's

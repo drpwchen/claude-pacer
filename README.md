@@ -106,7 +106,7 @@ bar modes.
 
 | Segment | Meaning |
 |---|---|
-| `Ctx 147k` | Tokens in the context window. The bar fills toward auto-compaction; `context_display: "pct"` shows Claude Code's percentage instead (`Ctx 34%`) — note that percentage is measured against the auto-compact threshold, not the full window |
+| `Ctx 147k` | Tokens in the context window (green < 200k, yellow < 400k, red above). `context_display: "pct"` shows Claude Code's percentage instead (`Ctx 34%`, with a bar) — note that percentage is measured against the auto-compact threshold, not the full window |
 | `5h 42%` | 5-hour usage window, percent used (hidden on plans without a 5h cap) |
 | `2h13m left` | Time until this window resets |
 | `t58%` | Percent of the window's *time* already elapsed — if usage% > time%, you're burning faster than the clock |
@@ -157,7 +157,7 @@ Settings live in `~/.claude/claude-pacer/config.json` (created by you; see
 | `topic` | `true` | `--topic` / `--no-topic` | Show conversation topic |
 | `context` | `true` | `--context` / `--no-context` | Show context-window segment |
 | `context_display` | `"tokens"` | `--context-display pct` | `tokens`: tokens in context (`147k`); `pct`: Claude Code's `used_percentage` (relative to the auto-compact threshold) |
-| `context_yellow` / `context_red` | `null` | — | Token counts where `Ctx` turns yellow / red (e.g. `200000` / `400000`); `null` = color by distance to auto-compaction |
+| `context_yellow` / `context_red` | `200000` / `400000` | — | Token counts where `Ctx` turns yellow / red; `null` = color by distance to auto-compaction |
 | `labels` | `"en"` | — | `"zh"` renders 剩/時 labels |
 | `model` | `true` | — | Show model + reasoning effort (rightmost) |
 | `topic_chars` | `20` | — | Topic truncation length |
@@ -230,6 +230,12 @@ GO — 5h at 42%, 133 min left, behind pace (0.75 = 42% used / 56% elapsed), pro
 ```
 
 Exit codes: 0 = GO, 1 = PACE, 2 = STOP, 3 = no data. `--json` for machine use.
+
+Plans without a 5h cap (Claude Code sends only `seven_day`) are judged by the
+7d window: an ideal line from the week's start to the 7d reset (redrawn after a
+free mid-week reset), GO when on or behind it, PACE when 10+ points ahead or on
+course to run out 12 h+ before the reset, STOP at 95%. The line then reads
+`GO — 此方案無 5h 上限，依 7d：…`.
 The line always starts with the verdict, then the core reason, then the
 `[7d: …]` note, then optional detail — so a caller that truncates the line
 (say to 200 characters) still keeps the 7d note.
