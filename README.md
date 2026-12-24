@@ -70,6 +70,7 @@ In `~/.claude/settings.json`:
 ```jsonc
 {
   "statusLine": {
+    "type": "command",
     "command": "node /path/to/claude-pacer/statusline.cjs"
   },
   "hooks": {
@@ -316,7 +317,8 @@ machine; there are no network calls anywhere.
 
 ## Related tools
 
-[codex-pacer](https://github.com/drpwchen/codex-pacer) — the same idea for Codex CLI.
+[codex-pacer](https://github.com/drpwchen/codex-pacer) — the same line and idea for Codex CLI.
+[agy-pacer](https://github.com/drpwchen/agy-pacer) — for Antigravity CLI.
 
 ## 🌱 Start here if you're new to AI agents
 

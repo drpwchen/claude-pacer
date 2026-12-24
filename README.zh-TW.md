@@ -60,6 +60,7 @@ git clone https://github.com/drpwchen/claude-pacer.git
 ```jsonc
 {
   "statusLine": {
+    "type": "command",
     "command": "node /path/to/claude-pacer/statusline.cjs"
   },
   "hooks": {
@@ -271,7 +272,8 @@ hard 警戒觸發且終端必須關閉時，Claude 寫好 `handoff.md`，排程�
 
 ## 相關工具
 
-[codex-pacer](https://github.com/drpwchen/codex-pacer)——同樣的概念，給 Codex CLI 用。
+[codex-pacer](https://github.com/drpwchen/codex-pacer)——同樣的一行、同樣的概念，給 Codex CLI 用。
+[agy-pacer](https://github.com/drpwchen/agy-pacer)——給 Antigravity CLI 用。
 
 ## 🌱 AI agent 新手起點
 

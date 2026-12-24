@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- README: the `statusLine` example was missing `"type": "command"`; added a link to agy-pacer. No code changes.
+
 ## v0.1.12 — 2026-12-07 — Ctx as a plain token count; usage_verdict for plans without a 5h cap
 
 - **`Ctx` is just the token count** (`Ctx 147k`), no bar — v0.1.11's bar
